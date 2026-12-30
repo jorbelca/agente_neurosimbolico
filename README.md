@@ -6,7 +6,7 @@ Tienes 5.000 oportunidades para elegir entre seis acciones. Cada vez que eliges 
 
 Este proyecto permite experimentar con esa decisión, conocida como el problema del *multi-armed bandit*. Cada acción es un **brazo**. La **política** decide qué brazo probar. El **entorno** devuelve un éxito (1) o un fracaso (0).
 
-[Ver cómo aprende](#una-ejecución-paso-a-paso) · [Ejecutar el motor](#uso) · [Comparar resultados](#resultados-de-referencia) · [Adaptar a otro dominio](#integrar-otro-dominio)
+[Ver cómo aprende](#una-ejecución-paso-a-paso) · [Ejecutar el motor](#uso) · [Comparar resultados](#resultados-de-referencia) · [Adaptar a otro dominio](#integrar-otro-dominio) · [Historial de versiones](#historial-de-versiones)
 
 ## Una ejecución paso a paso
 
@@ -235,6 +235,26 @@ Con agotamiento, cada política modifica sus futuras oportunidades. El pseudorre
 
 Para una nueva política con memoria adicional, incluye ese estado en `save` y `load`. Si cambias el número de semillas, recalcula el valor crítico de Student en [benchmark.py](benchmark.py), fijado en 1,984 para 100 ejecuciones.
 
-## Git
+## Historial de versiones
 
-La rama version/0.2.0 parte de main con la versión 0.1.0 integrada. Crea cada rama version/X.Y.Z desde la última versión validada. Ejecuta las pruebas y actualiza resultados y documentación antes de cerrar cada versión.
+### v0.2.0 · Políticas adaptativas
+
+[Rama version/0.2.0](https://github.com/jorbelca/agente_neurosimbolico/tree/version/0.2.0) · [Resultados de v0.2.0](https://github.com/jorbelca/agente_neurosimbolico/blob/version/0.2.0/results.csv)
+
+**¿Cuándo conviene olvidar experiencias antiguas?** Incorporamos Discounted UCB, Discounted Thompson, Sliding Window UCB y Rotting SWA. El motor guarda y recupera los recuentos ponderados y las ventanas de cada política. El benchmark compara cada estrategia con UCB1 usando las mismas semillas en el entorno de agotamiento.
+
+- **Validación.** 9 pruebas, 7 políticas y 2.100 ejecuciones. Las 900 ejecuciones originales reprodujeron los resultados de v0.1.0.
+- **Hallazgo.** Con agotamiento, SWA logró 68,37 éxitos más que UCB1 por cada 5.000 decisiones y lo superó en las 100 semillas. Con cambio abrupto, SWA no alcanzó el umbral de adaptación en ninguna de ellas.
+
+### v0.1.0 · Motor y simulador iniciales
+
+[Rama version/0.1.0](https://github.com/jorbelca/agente_neurosimbolico/tree/version/0.1.0) · [Resultados de v0.1.0](https://github.com/jorbelca/agente_neurosimbolico/blob/version/0.1.0/results.csv)
+
+**¿Aprende el motor a elegir mejor que al azar?** Implementamos el ciclo de decisión con recompensa binaria, las políticas Random, UCB1 y Thompson Sampling, y tres entornos simulados. Añadimos guardado y reanudación en JSON y exportación de resultados por semilla en CSV.
+
+- **Validación.** 6 pruebas, 3 políticas y 900 ejecuciones. Verificamos que una pausa y reanudación conserva el estado exacto de la simulación.
+- **Hallazgo.** Thompson eligió el brazo óptimo en el 99,79 % de las últimas 500 decisiones en el entorno estable. Con agotamiento, UCB1 superó a Random en un 4,79 % de recompensa, lo que motivó el estudio de políticas adaptativas.
+
+### Cómo documentar cada entrega
+
+Crea la rama `version/X.Y.Z` desde `main` actualizado. Antes de fusionarla, añade una entrada al principio de este historial con el enlace a la rama, el objetivo, los cambios y las pruebas realizadas. Si cambia el experimento, enlaza sus resultados y resume el hallazgo principal y sus límites. Conserva las entradas anteriores.
