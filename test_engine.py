@@ -1,3 +1,5 @@
+import math
+from engine import CONTEXTS, DECAY, RECOVERY
 import tempfile
 import unittest
 from pathlib import Path
@@ -66,6 +68,38 @@ class EngineTests(unittest.TestCase):
         self.assertLess(sim.p[0], BASE[0])
         self.assertEqual(tuple(sim.p[1:]), BASE[1:])
         self.assertAlmostEqual(sim.regret, .8)
+
+    def test_recovery_only_while_idle(self):
+        sim = Simulation("replenishment", "ucb1", 42)
+        sim.run(1)
+        low = BASE[0] * math.exp(-DECAY[0])
+        self.assertAlmostEqual(sim.p[0], low)
+        sim.run(1)
+        self.assertAlmostEqual(sim.p[0], low + RECOVERY * (BASE[0] - low))
+        self.assertAlmostEqual(sim.p[1], BASE[1] * math.exp(-DECAY[1]))
+        self.assertEqual(sim.p[2:], list(BASE[2:]))
+
+    def test_mixed_preserves_wear(self):
+        sim = Simulation("mixed_dynamics", "random", 1)
+        sim.run(CHANGE)
+        for base in (BASE, AFTER):
+            for i, n in enumerate(sim.policy.n):
+                self.assertAlmostEqual(sim.p[i], base[i] * math.exp(-DECAY[i] * n))
+            sim.run(1)
+
+    def test_context_is_observed_and_paired(self):
+        visits = []
+        for name in ("random", "thompson"):
+            sim = Simulation("contextual", name, 42)
+            sim.run(5000)
+            visits.append([sum(q.n) for q in sim.contexts])
+            self.assertEqual(sum(visits[-1]), 5000)
+            self.assertEqual(sum(sim.policy.wins), sum(sum(q.wins) for q in sim.contexts))
+            if name == "thompson":
+                for q, probabilities in zip(sim.contexts, CONTEXTS, strict=True):
+                    best = probabilities.index(max(probabilities))
+                    self.assertGreater(q.n[best], .85 * sum(q.n))
+        self.assertEqual(*visits)
 
     def test_checkpoint(self):
         with tempfile.TemporaryDirectory() as folder:

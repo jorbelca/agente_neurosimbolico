@@ -10,11 +10,14 @@ POLICIES = ("random", "ucb1", "thompson", *DISCOUNTED, "sw_ucb", "rotting_swa")
 DISCOUNT = .995
 WINDOW = 500
 ARM_WINDOW = 100
-SCENARIOS = ("stationary", "non_stationary", "depletion")
+SCENARIOS = ("stationary", "non_stationary", "depletion",
+             "replenishment", "mixed_dynamics", "contextual")
 BASE = (.10, .25, .40, .55, .75, .90)
 AFTER = (.95, .60, .40, .30, .20, .05)
 DECAY = (.0001, .0002, .0004, .0008, .0015, .003)
 CHANGE = 2000
+RECOVERY = .002
+CONTEXTS = (BASE, BASE[2:] + BASE[:2], BASE[4:] + BASE[:4])
 
 
 class Policy:
@@ -31,6 +34,10 @@ class Policy:
         self.scores = [0] * size
         self.window = deque()
         self.histories = [deque() for _ in range(size)]
+
+    def snapshot(self):
+        return dict(n=self.n, wins=self.wins, counts=self.counts, scores=self.scores,
+                    window=list(self.window), histories=list(map(list, self.histories)))
 
     def select(self):
         n, w = self.n, self.wins
@@ -93,6 +100,10 @@ class Simulation:
         self.seed = seed
         self.policy = Policy(name, len(BASE), seed)
         self.streams = [random.Random(f"arm:{seed}:{i}") for i in range(len(BASE))]
+        self.contexts = []
+        if scenario == "contextual":
+            self.context_rng = random.Random(f"context:{seed}")
+            self.contexts = [Policy(name, len(BASE), f"{seed}:{c}") for c in range(len(CONTEXTS))]
         self.p = list(BASE)
         self.t = 0
         self.regret = 0.
@@ -103,14 +114,23 @@ class Simulation:
     def execute(self, i):
         if self.scenario == "non_stationary" and self.t == CHANGE:
             self.p = list(AFTER)
+        if self.scenario == "mixed_dynamics" and self.t == CHANGE:
+            self.p = [base * math.exp(-rate * n)
+                      for base, rate, n in zip(AFTER, DECAY, self.policy.n)]
         best = max(self.p)
         hit = self.p[i] == best
         self.regret += best - self.p[i]
         self.hits += hit
         self.tail.append(hit)
         reward = int(self.streams[i].random() < self.p[i])
-        if self.scenario == "depletion":
-            self.p[i] = BASE[i] * math.exp(-DECAY[i] * (self.policy.n[i] + 1))
+        if self.scenario == "replenishment":
+            for j, ceiling in enumerate(BASE):
+                if j != i:
+                    self.p[j] += RECOVERY * (ceiling - self.p[j])
+            self.p[i] *= math.exp(-DECAY[i])
+        elif self.scenario in ("depletion", "mixed_dynamics"):
+            base = AFTER if self.scenario == "mixed_dynamics" and self.t >= CHANGE else BASE
+            self.p[i] = base[i] * math.exp(-DECAY[i] * (self.policy.n[i] + 1))
         self.t += 1
         elapsed = self.t - CHANGE
         if (self.scenario == "non_stationary" and self.delay is None
@@ -120,17 +140,31 @@ class Simulation:
 
     def run(self, steps):
         for _ in range(steps):
-            step(self.policy, self.execute)
+            if self.contexts:
+                c = self.context_rng.randrange(len(CONTEXTS))
+                self.p = list(CONTEXTS[c])
+                action, reward = step(self.contexts[c], self.execute)
+                self.policy.n[action] += 1
+                self.policy.wins[action] += reward
+            else:
+                step(self.policy, self.execute)
+
+    def _generators(self):
+        yield self.policy.rng
+        yield from self.streams
+        if self.contexts:
+            yield self.context_rng
+            for policy in self.contexts:
+                yield policy.rng
 
     def save(self, path):
         target = Path(path)
         tmp = target.with_suffix(target.suffix + ".tmp")
         data = dict(scenario=self.scenario, seed=self.seed, name=self.policy.name,
-                    n=self.policy.n, wins=self.policy.wins, p=self.p, t=self.t,
-                    regret=self.regret, hits=self.hits, tail=list(self.tail), delay=self.delay,
-                    counts=self.policy.counts, scores=self.policy.scores,
-                    window=list(self.policy.window), histories=list(map(list, self.policy.histories)),
-                    states=[r.getstate() for r in [self.policy.rng, *self.streams]])
+                    p=self.p, t=self.t, regret=self.regret, hits=self.hits,
+                    tail=list(self.tail), delay=self.delay, **self.policy.snapshot(),
+                    contexts=[q.snapshot() for q in self.contexts],
+                    states=[r.getstate() for r in self._generators()])
         tmp.write_text(json.dumps(data))
         tmp.replace(target)
 
@@ -138,15 +172,16 @@ class Simulation:
     def load(cls, path):
         data = json.loads(Path(path).read_text())
         sim = cls(data["scenario"], data["name"], data["seed"])
-        sim.policy.n, sim.policy.wins = data["n"], data["wins"]
-        if "counts" in data:  # v0.1.0 checkpoints only contain lifetime totals.
-            sim.policy.counts = data["counts"]
-            sim.policy.scores = data["scores"]
-            sim.policy.window.extend(data["window"])
-            sim.policy.histories = list(map(deque, data["histories"]))
+        records = [data, *data.get("contexts", [])]
+        for q, record in zip([sim.policy, *sim.contexts], records, strict=True):
+            q.n, q.wins = record["n"], record["wins"]
+            if "counts" in record:  # v0.1.0 stored lifetime totals only.
+                q.counts, q.scores = record["counts"], record["scores"]
+                q.window.extend(record["window"])
+                q.histories = list(map(deque, record["histories"]))
         for key in ("p", "t", "regret", "hits", "delay"):
             setattr(sim, key, data[key])
         sim.tail.extend(data["tail"])
-        for rng, (version, state, gauss) in zip([sim.policy.rng, *sim.streams], data["states"], strict=True):
+        for rng, (version, state, gauss) in zip(sim._generators(), data["states"], strict=True):
             rng.setstate((version, tuple(state), gauss))
         return sim
