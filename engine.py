@@ -5,7 +5,11 @@ import random
 from collections import deque
 from pathlib import Path
 
-POLICIES = ("random", "ucb1", "thompson")
+DISCOUNTED = ("discounted_ucb", "discounted_thompson")
+POLICIES = ("random", "ucb1", "thompson", *DISCOUNTED, "sw_ucb", "rotting_swa")
+DISCOUNT = .995
+WINDOW = 500
+ARM_WINDOW = 100
 SCENARIOS = ("stationary", "non_stationary", "depletion")
 BASE = (.10, .25, .40, .55, .75, .90)
 AFTER = (.95, .60, .40, .30, .20, .05)
@@ -22,11 +26,23 @@ class Policy:
         self.n = [0] * size
         self.wins = [0] * size
 
+        # Lifetime totals drive the simulator even when the policy forgets.
+        self.counts = [0] * size
+        self.scores = [0] * size
+        self.window = deque()
+        self.histories = [deque() for _ in range(size)]
+
     def select(self):
         n, w = self.n, self.wins
         if self.name == "random":
             return self.rng.randrange(len(n))
-        if self.name == "ucb1":
+        if self.name == "rotting_swa":
+            if min(n) < ARM_WINDOW:
+                return n.index(min(n))
+            return max(range(len(n)), key=self.scores.__getitem__)
+        if self.name in DISCOUNTED or self.name == "sw_ucb":
+            n, w = self.counts, self.scores
+        if self.name in ("ucb1", "discounted_ucb", "sw_ucb"):
             if 0 in n:
                 return n.index(0)
             scale = 2 * math.log(sum(n))
@@ -39,6 +55,27 @@ class Policy:
             raise ValueError("Expected binary reward")
         self.n[action] += 1
         self.wins[action] += reward
+        if self.name in DISCOUNTED:
+            for i in range(len(self.n)):
+                self.counts[i] *= DISCOUNT
+                self.scores[i] *= DISCOUNT
+        elif self.name == "sw_ucb":
+            if len(self.window) == WINDOW:
+                old, value = self.window.popleft()
+                self.counts[old] -= 1
+                self.scores[old] -= value
+            self.window.append((action, reward))
+        elif self.name == "rotting_swa":
+            history = self.histories[action]
+            if len(history) == ARM_WINDOW:
+                self.scores[action] -= history.popleft()
+            history.append(reward)
+            self.scores[action] += reward
+            return
+        else:
+            return
+        self.counts[action] += 1
+        self.scores[action] += reward
 
 
 def step(policy, execute):
@@ -91,6 +128,8 @@ class Simulation:
         data = dict(scenario=self.scenario, seed=self.seed, name=self.policy.name,
                     n=self.policy.n, wins=self.policy.wins, p=self.p, t=self.t,
                     regret=self.regret, hits=self.hits, tail=list(self.tail), delay=self.delay,
+                    counts=self.policy.counts, scores=self.policy.scores,
+                    window=list(self.policy.window), histories=list(map(list, self.policy.histories)),
                     states=[r.getstate() for r in [self.policy.rng, *self.streams]])
         tmp.write_text(json.dumps(data))
         tmp.replace(target)
@@ -100,6 +139,11 @@ class Simulation:
         data = json.loads(Path(path).read_text())
         sim = cls(data["scenario"], data["name"], data["seed"])
         sim.policy.n, sim.policy.wins = data["n"], data["wins"]
+        if "counts" in data:  # v0.1.0 checkpoints only contain lifetime totals.
+            sim.policy.counts = data["counts"]
+            sim.policy.scores = data["scores"]
+            sim.policy.window.extend(data["window"])
+            sim.policy.histories = list(map(deque, data["histories"]))
         for key in ("p", "t", "regret", "hits", "delay"):
             setattr(sim, key, data[key])
         sim.tail.extend(data["tail"])

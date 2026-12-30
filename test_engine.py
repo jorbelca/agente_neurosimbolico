@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from engine import ARM_WINDOW, DISCOUNT, DISCOUNTED, WINDOW
 from engine import AFTER, BASE, CHANGE, POLICIES, SCENARIOS, Policy, Simulation, step
 
 
@@ -12,6 +13,36 @@ class EngineTests(unittest.TestCase):
         self.assertGreater(policy.n[1], 90)
         with self.assertRaises(ValueError):
             policy.update(0, .5)
+
+    def test_discount_on_unselected_arm(self):
+        for name in DISCOUNTED:
+            policy = Policy(name, 2, 0)
+            policy.update(0, 1)
+            policy.update(1, 0)
+            self.assertEqual(policy.counts, [DISCOUNT, 1])
+            self.assertEqual(policy.scores, [DISCOUNT, 0])
+            self.assertEqual(policy.n, [1, 1])
+
+    def test_global_window(self):
+        policy = Policy("sw_ucb", 2, 0)
+        policy.update(0, 1)
+        for _ in range(WINDOW):
+            policy.update(1, 0)
+        self.assertEqual(policy.counts, [0, WINDOW])
+        self.assertEqual(policy.scores, [0, 0])
+        self.assertEqual(policy.select(), 0)
+
+    def test_per_arm_window(self):
+        policy = Policy("rotting_swa", 2, 0)
+        for _ in range(2 * ARM_WINDOW):
+            step(policy, lambda arm: arm)
+        self.assertEqual(policy.n, [ARM_WINDOW, ARM_WINDOW])
+        self.assertEqual(policy.select(), 1)
+        for _ in range(ARM_WINDOW + 1):
+            policy.update(0, 1)
+        self.assertEqual(policy.scores, [ARM_WINDOW, ARM_WINDOW])
+        policy.update(1, 0)
+        self.assertEqual(policy.select(), 0)
 
     def test_paired_streams(self):
         for name in POLICIES:
