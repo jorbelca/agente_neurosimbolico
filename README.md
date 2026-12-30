@@ -1,6 +1,25 @@
-# Motor de exploración autónoma
+# Agente neurosimbólico para investigar el rendimiento en running
 
-**v0.3.0** · Python 3.10+ · Biblioteca estándar · Ejecución local
+**v0.4.0** · Python 3.10+ · Biblioteca estándar · Ejecución local
+
+El objetivo del proyecto es construir un **agente autónomo que busque artículos científicos sobre rendimiento en running, contraste sus resultados y decida qué investigar después**. Su motor de exploración es genérico y se puede reutilizar en otros dominios cambiando las acciones disponibles y los criterios de éxito.
+
+**Estado de la v0.4.0.** El motor ya aprende a elegir entre estrategias en seis entornos simulados. Quedan por implementar la búsqueda de artículos reales, la lectura mediante modelos neuronales y el razonamiento simbólico sobre la evidencia.
+
+## Del problema científico al motor genérico
+
+Imagina que queremos saber si el entrenamiento de fuerza mejora la economía de carrera en corredores de fondo. Con un presupuesto de 100 consultas, ¿cuántas dedicaríamos a buscar por palabras clave, seguir referencias o localizar estudios con resultados contrarios?
+
+| Componente | Función en el agente | Estado |
+|---|---|---|
+| Motor genérico | Aprende qué acción elegir a partir de los éxitos observados. | Implementado y evaluado en simulación |
+| Búsqueda científica | Ejecuta consultas y descarta artículos duplicados. | Pendiente |
+| Lectura neuronal | Extrae población, intervención, resultados y fragmentos que los respaldan. | Pendiente |
+| Razonamiento simbólico | Aplica reglas para determinar qué estudios son comparables y qué conclusiones admite su diseño. | Pendiente |
+
+Una consulta podría contar como éxito si descubre un estudio nuevo, pertinente y verificable, tanto si apoya la hipótesis como si la contradice. El motor solo necesita recibir esa señal para actualizar su siguiente decisión.
+
+## Cómo se prueba el motor en simulación
 
 Tienes 5.000 oportunidades para elegir entre seis acciones. Cada vez que eliges una, descubres si ha funcionado. Las otras cinco quedan sin observar. **¿Cuándo conviene repetir la mejor opción conocida y cuándo merece la pena probar otra?**
 
@@ -52,7 +71,7 @@ La función [`step`](engine.py) conecta una política con cualquier función que
 
 Por ejemplo, elegir F con probabilidad 0,90 puede producir un fracaso. En ese caso la recompensa es 0, pero el coste esperado de elegir F frente a la mejor alternativa disponible es también 0. **Una buena decisión puede tener un mal resultado.**
 
-### Siete formas de elegir
+### Ocho formas de elegir
 
 | Política | Cómo decide | Qué permite comprobar |
 |---|---|---|
@@ -63,10 +82,37 @@ Por ejemplo, elegir F con probabilidad 0,90 puede producir un fracaso. En ese ca
 | Discounted Thompson | Aplica el mismo descuento a éxitos y fracasos antes de sumar la observación. | Si puede abandonar una preferencia obsoleta. |
 | Sliding Window UCB | Calcula UCB con las últimas 500 decisiones globales. | Qué ocurre al descartar completamente el pasado lejano. |
 | Rotting SWA | Compara los últimos 100 resultados de cada brazo. | Si la utilidad cae con el uso de cada acción. |
+| Meta-Bandit | Elige un experto con Thompson con descuento y vigila las caídas de recompensa. | Cuánto cuesta aprender qué estrategia usar. |
+
+### Cómo decide el Meta-Bandit
+
+```mermaid
+flowchart TD
+    M["Selector Thompson con descuento"] -->|"Elige un experto"| E["UCB1 · Thompson · Thompson con descuento · SWA"]
+    E --> A["Ejecutar una acción"]
+    A --> R["Recompensa observada 0 o 1"]
+    R -->|"Crédito solo al elegido"| M
+    R -->|"Actualizar el brazo ejecutado"| E
+    R --> D["Comparar dos bloques de 50"]
+    D -->|"Caída pronunciada"| X["Reiniciar aprendizaje y conservar totales"]
+```
+
+El selector trata a los cuatro expertos como brazos. Solo el elegido propone una acción. Todos actualizan sus estimaciones de esa acción con la misma observación. El coste en decisiones es idéntico al de una política individual, aunque hay más trabajo de CPU. El selector desconoce el escenario, la duración y las probabilidades ocultas. En el entorno contextual cada categoría mantiene su propio selector.
+
+Desde la observación 100, cada 10 pasos se compara la tasa de éxito de las 50 observaciones anteriores con la de las 50 más recientes. Con p igual a la media de las 100, se reinicia si la caída supera tanto 0,25 como 3√(2p(1−p)/50). Este umbral heurístico usa tendencia y variabilidad. Puede dispararse por azar o por el desgaste que causa el propio agente. Conserva el presupuesto consumido, los generadores y los totales históricos. El detector vuelve a reunir 100 datos tras cada reinicio.
+
+```python
+from engine import EXPERTS, Simulation
+
+sim = Simulation("non_stationary", "meta", seed=42)
+sim.run(5000)
+print(sum(sim.policy.wins), dict(zip(EXPERTS, sim.policy.selector.n)))
+print(sim.policy.resets)
+```
 
 El descuento es 0,995 por paso, con una vida media de unas 138 decisiones. UCB usa los recuentos efectivos para el total y para cada brazo. Un brazo sin datos tiene prioridad. Thompson mantiene el prior Beta(1,1).
 
-La variante de [Sliding-Window Average para rotting bandits](https://proceedings.neurips.cc/paper_files/paper/2017/file/97d98119037c5b8a9663cb21fb8ebf47-Paper.pdf) empieza con 100 rondas de los seis brazos. Después elige la mayor media reciente por brazo y resuelve empates por índice. La ventana es fija. Si un brazo deja de usarse, su estimación queda congelada. Ninguna política recibe las tasas de desgaste. Los parámetros se fijaron antes del ensayo y se mantuvieron en los tres entornos.
+La variante de [Sliding-Window Average para rotting bandits](https://proceedings.neurips.cc/paper_files/paper/2017/file/97d98119037c5b8a9663cb21fb8ebf47-Paper.pdf) empieza con 100 rondas de los seis brazos. Después elige la mayor media reciente por brazo y resuelve empates por índice. La ventana es fija. Si un brazo deja de usarse, su estimación queda congelada. Ninguna política recibe las tasas de desgaste. Los parámetros se fijaron antes del ensayo y se mantuvieron en los seis entornos.
 
 ### Seis formas de cambiar el entorno
 
@@ -92,8 +138,8 @@ En el cambio abrupto, todas las políticas se enfrentan al cambio en el mismo in
 |---|---|---|
 | Decisión y aprendizaje | [engine.py](engine.py) · `Policy`, `step` | Selecciona una acción y registra su resultado. |
 | Laboratorio | [engine.py](engine.py) · `Simulation` | Genera respuestas, mide decisiones y guarda el estado en JSON. |
-| Experimento comparativo | [benchmark.py](benchmark.py) | Repite las 42 combinaciones con semillas emparejadas. |
-| Evidencia | [results.csv](results.csv) | Conserva una fila por ejecución, 4.200 en total. |
+| Experimento comparativo | [benchmark.py](benchmark.py) | Repite las 48 combinaciones con semillas emparejadas. |
+| Evidencia | [results.csv](results.csv) | Conserva una fila por ejecución, 4.800 en total. |
 | Pruebas | [test_engine.py](test_engine.py) | Comprueba aprendizaje, cambios, agotamiento, reproducibilidad y reinicio. |
 
 El motor funciona sin red, credenciales ni modelos externos. El presupuesto se expresa en número de decisiones. Esta versión aprende a elegir entre acciones ya definidas. La generación de acciones, la interpretación de documentos y el razonamiento simbólico quedan fuera de su alcance.
@@ -107,7 +153,7 @@ python3 -m unittest -v
 python3 benchmark.py
 ```
 
-El segundo comando sustituye results.csv y muestra medias e intervalos del 95 % para recompensa, regret, porcentaje óptimo global y final, seguidos del número de adaptaciones y su demora media. Un guion indica ausencia de observaciones. El tiempo de adaptación solo aplica al cambio abrupto.
+El segundo comando utiliza cuatro procesos, sustituye [results.csv](results.csv) y [budgets.csv](budgets.csv) y muestra medias e intervalos del 95 % para recompensa, regret, porcentaje óptimo global y final, seguidos del número de adaptaciones y su demora media. Un guion indica ausencia de observaciones. El tiempo de adaptación solo aplica al cambio abrupto.
 
 ## Integrar otro dominio
 
@@ -149,7 +195,7 @@ sim.run(2500)
 print(sim.policy.wins, sim.regret)
 ```
 
-Usa archivos propios y la misma versión de Python. El guardado JSON incluye contadores, historial reciente, probabilidades y generadores aleatorios. Es específico del simulador. La prueba de reinicio compara el estado final completo en las 42 combinaciones.
+Usa archivos propios y la misma versión de Python. El guardado JSON incluye contadores, historial reciente, probabilidades y generadores aleatorios. Es específico del simulador. La prueba de reinicio compara el estado final completo en las 48 combinaciones.
 
 ## Diseño experimental
 
@@ -166,7 +212,7 @@ Las probabilidades iniciales de A a F son (0.10, 0.25, 0.40, 0.55, 0.75, 0.90).
 - **depletion** usa pᵢ(n) = pᵢ(0) exp(−λᵢ n) tras n usos de ese brazo. Las tasas elegidas para el ensayo son (0.0001, 0.0002, 0.0004, 0.0008, 0.0015, 0.003).
 - **replenishment** desgasta el brazo elegido multiplicando su probabilidad actual por exp(−λᵢ). Cada brazo inactivo recupera el 0,2 % de la distancia a su probabilidad inicial por paso. Una pausa de 347 pasos recupera aproximadamente la mitad de la pérdida.
 - **mixed_dynamics** mantiene la fórmula de agotamiento. Desde la decisión 2.001 sustituye la base inicial por la de `non_stationary` y conserva el número de usos y la tasa de desgaste de cada brazo.
-- **contextual** sortea una categoría uniforme antes de cada decisión. Las siete estrategias usan una instancia independiente por categoría. Sus ventanas y descuentos avanzan solo cuando se observa esa categoría. La semilla fija la misma secuencia para todas las estrategias. La política recibe la categoría mediante la selección de instancia y desconoce las probabilidades.
+- **contextual** sortea una categoría uniforme antes de cada decisión. Las ocho estrategias usan una instancia independiente por categoría. Sus ventanas y descuentos avanzan solo cuando se observa esa categoría. La semilla fija la misma secuencia para todas las estrategias. La política recibe la categoría mediante la selección de instancia y desconoce las probabilidades.
 
 | Categoría | A | B | C | D | E | F |
 |---|---:|---:|---:|---:|---:|---:|
@@ -180,14 +226,120 @@ Para reproducir una ejecución, usa `Simulation("contextual", "thompson", seed=4
 
 ## Resultados de referencia
 
-**21.000.000 decisiones** · 6 entornos × 7 políticas × 100 semillas × 5.000 pasos.
+**24.000.000 decisiones** · 6 entornos × 8 políticas × 100 semillas × 5.000 pasos.
+
+### Comparación por presupuesto
+
+Las 4.800 trayectorias se miden en cuatro puntos. Cada columna muestra éxitos acumulados medios. Los 19.200 registros de [budgets.csv](budgets.csv) comparten prefijos y no son ensayos independientes. El cambio externo llega después del paso 2.000. Por eso las tres primeras columnas coinciden entre estable y cambio abrupto, y entre agotamiento y dinámica mixta.
+
+**Thompson gana en los seis entornos con 100 y 500 pasos.** A 1.000 gana Thompson con descuento en agotamiento, recuperación y dinámica mixta. A 5.000 el selector supera a la mejor alternativa en cambio abrupto. La tabla muestra Meta menos la mejor política individual elegida por media en cada entorno. Los márgenes son IC aproximados del 95 % sobre diferencias emparejadas por semilla. Son descriptivos, sin ajuste por selección del rival ni comparaciones múltiples.
+
+| Entorno | Meta a 5.000 | Mejor individual | Diferencia ± margen |
+|---|---:|---|---:|
+| stationary | 4369.49 | thompson | -110.64 ± 2.47 |
+| non_stationary | 4508.64 | ucb1 | 13.52 ± 4.27 |
+| depletion | 1628.25 | rotting_swa | -35.42 ± 3.13 |
+| replenishment | 2536.23 | ucb1 | -23.84 ± 2.72 |
+| mixed_dynamics | 3245.02 | ucb1 | -22.37 ± 14.99 |
+| contextual | 4333.48 | thompson | -109.89 ± 2.97 |
+
+#### Qué expertos eligió el selector
+
+Porcentaje de decisiones a 5.000 pasos y reinicios medios por ejecución. Los contadores se acumulan incluso cuando se reinicia el aprendizaje. En el escenario contextual se suman los tres selectores. La frecuencia de selección no mide cuánto habría ganado cada experto por separado.
+
+| Entorno | UCB1 | Thompson | Thompson con descuento | SWA | Reinicios |
+|---|---:|---:|---:|---:|---:|
+| stationary | 3.2 % | 77.7 % | 18.1 % | 1.0 % | 0.05 |
+| non_stationary | 1.8 % | 75.3 % | 22.0 % | 0.9 % | 1.03 |
+| depletion | 17.2 % | 27.8 % | 33.4 % | 21.5 % | 0.83 |
+| replenishment | 19.6 % | 44.9 % | 28.7 % | 6.8 % | 1.03 |
+| mixed_dynamics | 22.1 % | 33.1 % | 26.8 % | 17.9 % | 0.79 |
+| contextual | 2.5 % | 70.3 % | 26.0 % | 1.2 % | 0.07 |
+
+#### stationary
+
+| Política | 100 | 500 | 1.000 | 5.000 |
+|---|---:|---:|---:|---:|
+| random | 49.28 | 246.79 | 491.18 | 2457.90 |
+| ucb1 | 66.89 | 385.75 | 810.78 | 4342.39 |
+| thompson | **80.11** | **434.68** | **882.85** | **4480.13** |
+| discounted_ucb | 64.95 | 347.95 | 703.79 | 3560.07 |
+| discounted_thompson | 79.76 | 424.24 | 856.95 | 4315.84 |
+| sw_ucb | 66.89 | 385.75 | 771.09 | 3857.79 |
+| rotting_swa | 48.76 | 245.66 | 654.13 | 4255.20 |
+| meta | 75.95 | 423.30 | 860.97 | 4369.49 |
+
+#### non_stationary
+
+| Política | 100 | 500 | 1.000 | 5.000 |
+|---|---:|---:|---:|---:|
+| random | 49.28 | 246.79 | 491.18 | 2235.38 |
+| ucb1 | 66.89 | 385.75 | 810.78 | 4495.12 |
+| thompson | **80.11** | **434.68** | **882.85** | 4106.29 |
+| discounted_ucb | 64.95 | 347.95 | 703.79 | 3646.54 |
+| discounted_thompson | 79.76 | 424.24 | 856.95 | 4452.87 |
+| sw_ucb | 66.89 | 385.75 | 771.09 | 4011.73 |
+| rotting_swa | 48.76 | 245.66 | 654.13 | 2841.09 |
+| meta | 75.95 | 423.30 | 860.97 | **4508.64** |
+
+#### depletion
+
+| Política | 100 | 500 | 1.000 | 5.000 |
+|---|---:|---:|---:|---:|
+| random | 48.66 | 232.11 | 437.06 | 1522.34 |
+| ucb1 | 63.67 | 296.43 | 523.09 | 1595.30 |
+| thompson | **72.63** | **305.67** | 521.67 | 1575.87 |
+| discounted_ucb | 62.04 | 283.36 | 504.31 | 1587.93 |
+| discounted_thompson | 72.16 | 304.60 | **528.02** | 1638.11 |
+| sw_ucb | 63.67 | 296.43 | 517.01 | 1605.61 |
+| rotting_swa | 48.15 | 231.50 | 491.42 | **1663.67** |
+| meta | 69.39 | 298.70 | 520.40 | 1628.25 |
+
+#### replenishment
+
+| Política | 100 | 500 | 1.000 | 5.000 |
+|---|---:|---:|---:|---:|
+| random | 48.69 | 235.04 | 456.55 | 2184.04 |
+| ucb1 | 63.73 | 305.78 | 572.07 | **2560.07** |
+| thompson | **72.71** | **313.78** | 571.10 | 2500.35 |
+| discounted_ucb | 62.08 | 291.89 | 547.52 | 2497.99 |
+| discounted_thompson | 72.23 | 312.66 | **573.52** | 2550.75 |
+| sw_ucb | 63.73 | 305.78 | 564.08 | 2535.99 |
+| rotting_swa | 48.18 | 234.47 | 522.25 | 2431.43 |
+| meta | 69.47 | 306.87 | 566.05 | 2536.23 |
+
+#### mixed_dynamics
+
+| Política | 100 | 500 | 1.000 | 5.000 |
+|---|---:|---:|---:|---:|
+| random | 48.66 | 232.11 | 437.06 | 1805.85 |
+| ucb1 | 63.67 | 296.43 | 523.09 | **3267.39** |
+| thompson | **72.63** | **305.67** | 521.67 | 3006.30 |
+| discounted_ucb | 62.04 | 283.36 | 504.31 | 2823.85 |
+| discounted_thompson | 72.16 | 304.60 | **528.02** | 3229.81 |
+| sw_ucb | 63.67 | 296.43 | 517.01 | 3014.93 |
+| rotting_swa | 48.15 | 231.50 | 491.42 | 2163.50 |
+| meta | 69.39 | 298.70 | 520.40 | 3245.02 |
+
+#### contextual
+
+| Política | 100 | 500 | 1.000 | 5.000 |
+|---|---:|---:|---:|---:|
+| random | 49.42 | 246.84 | 491.34 | 2457.53 |
+| ucb1 | 60.45 | 351.36 | 746.43 | 4165.17 |
+| thompson | **70.29** | **413.80** | **856.08** | **4443.37** |
+| discounted_ucb | 60.22 | 334.23 | 687.96 | 3539.06 |
+| discounted_thompson | 69.80 | 407.46 | 838.52 | 4294.85 |
+| sw_ucb | 60.45 | 351.36 | 746.43 | 3824.19 |
+| rotting_swa | 49.33 | 246.40 | 491.93 | 3762.97 |
+| meta | 64.84 | 398.33 | 832.92 | 4333.48 |
 
 ### Qué política obtuvo más éxitos en cada entorno
 
 | Entorno | Mayor recompensa media | Éxitos de 5.000 |
 |---|---|---:|
 | Estable | Thompson | 4.480,13 |
-| Cambio abrupto | UCB1 | 4.495,12 |
+| Cambio abrupto | Meta-Bandit | 4.508,64 |
 | Agotamiento | Rotting SWA | 1.663,67 |
 | Recuperación | UCB1 | 2.560,07 |
 | Dinámica mixta | UCB1 | 3.267,39 |
@@ -203,6 +355,7 @@ Cada fila compara los éxitos de dos políticas con la misma semilla. El margen 
 |---|---:|---:|---:|
 | rotting_swa | 1663.67 | 68.37 ± 3.73 | 100 |
 | discounted_thompson | 1638.11 | 42.81 ± 3.11 | 100 |
+| meta | 1628.25 | 32.95 ± 3.74 | 99 |
 | sw_ucb | 1605.61 | 10.31 ± 2.61 | 76 |
 | discounted_ucb | 1587.93 | -7.37 ± 2.98 | 24 |
 | thompson | 1575.87 | -19.43 ± 3.19 | 7 |
@@ -214,15 +367,16 @@ Random                 ███████████████│         
 Thompson                          ████│               −19,4
 Discounted UCB                       █│                −7,4
 Sliding Window UCB                    │██             +10,3
+Meta-Bandit                           │███████        +33,0
 Discounted Thompson                   │█████████      +42,8
 Rotting SWA                           │██████████████ +68,4
 ```
 
 **SWA obtiene más éxitos acumulados con agotamiento**, aunque Discounted Thompson tiene menor pseudorregret. El mejor brazo disponible en cada instante depende de qué brazos ha consumido cada política. El pseudorregret compara trayectorias con referencias distintas.
 
-En el entorno estable gana Thompson clásico. Con cambio abrupto gana UCB1 y SWA deja de explorar el brazo que pasa a ser óptimo. Discounted Thompson ofrece un compromiso cuando se desconoce el tipo de cambio.
+En el entorno estable gana Thompson clásico. Con cambio abrupto gana el Meta-Bandit y SWA deja de explorar el brazo que pasa a ser óptimo. Discounted Thompson ofrece un compromiso cuando se desconoce el tipo de cambio.
 
-### Tabla completa
+### Tabla completa a 5.000 pasos
 
 Medias de 100 ejecuciones. Los márgenes son intervalos de confianza aproximados del 95 % para la media, calculados con t de Student (99 grados de libertad). La recompensa cuenta éxitos. El pseudorregret suma la diferencia entre la mayor probabilidad disponible antes de cada acción y la elegida. Óptimo mide el porcentaje de decisiones que eligieron esa mayor probabilidad.
 
@@ -235,6 +389,7 @@ Medias de 100 ejecuciones. Los márgenes son intervalos de confianza aproximados
 | stationary | discounted_thompson | 4315.84 ± 6.01 | 184.61 ± 2.80 | 88.73 | 88.60 |
 | stationary | sw_ucb | 3857.79 ± 5.68 | 642.43 ± 4.60 | 60.41 | 59.94 |
 | stationary | rotting_swa | 4255.20 ± 4.87 | 245.72 ± 0.55 | 89.90 | 99.79 |
+| stationary | meta | 4369.49 ± 6.20 | 130.90 ± 2.96 | 92.42 | 92.64 |
 | non_stationary | random | 2235.38 ± 7.00 | 2416.22 ± 4.11 | 16.72 | 16.83 |
 | non_stationary | ucb1 | 4495.12 ± 5.46 | 153.70 ± 4.69 | 90.95 | 99.62 |
 | non_stationary | thompson | 4106.29 ± 30.89 | 543.13 ± 30.15 | 86.81 | 100.00 |
@@ -242,13 +397,16 @@ Medias de 100 ejecuciones. Los márgenes son intervalos de confianza aproximados
 | non_stationary | discounted_thompson | 4452.87 ± 4.76 | 196.18 ± 3.51 | 91.62 | 95.61 |
 | non_stationary | sw_ucb | 4011.73 ± 4.62 | 633.34 ± 4.24 | 70.66 | 77.75 |
 | non_stationary | rotting_swa | 2841.09 ± 41.59 | 1806.42 ± 41.86 | 29.97 | 0.00 |
+| non_stationary | meta | 4508.64 ± 4.65 | 141.08 ± 2.84 | 94.12 | 97.18 |
 | depletion | random | 1522.34 ± 5.93 | 764.76 ± 4.83 | 16.70 | 16.72 |
 | depletion | ucb1 | 1595.30 ± 7.06 | 405.71 ± 6.06 | 29.71 | 31.50 |
 | depletion | thompson | 1575.87 ± 7.82 | 500.04 ± 14.23 | 33.00 | 45.99 |
 | depletion | discounted_ucb | 1587.93 ± 6.59 | 446.29 ± 3.18 | 24.24 | 22.56 |
 | depletion | discounted_thompson | 1638.11 ± 6.48 | 281.21 ± 5.92 | 34.15 | 30.00 |
-| depletion | sw_ucb | 1605.61 ± 6.58 | 379.20 ± 3.90 | 27.00 | 24.45 |
+| depletion | meta | 1628.25 | 32.95 ± 3.74 | 99 |
+| sw_ucb | 1605.61 ± 6.58 | 379.20 ± 3.90 | 27.00 | 24.45 |
 | depletion | rotting_swa | 1663.67 ± 6.49 | 327.07 ± 5.94 | 29.54 | 20.57 |
+| depletion | meta | 1628.25 ± 6.97 | 331.30 ± 7.87 | 33.16 | 29.66 |
 | replenishment | random | 2184.04 ± 6.80 | 1376.76 ± 6.89 | 16.65 | 16.59 |
 | replenishment | ucb1 | 2560.07 ± 8.05 | 271.67 ± 4.82 | 31.97 | 29.76 |
 | replenishment | thompson | 2500.35 ± 12.40 | 262.07 ± 13.97 | 26.60 | 27.52 |
@@ -256,6 +414,7 @@ Medias de 100 ejecuciones. Los márgenes son intervalos de confianza aproximados
 | replenishment | discounted_thompson | 2550.75 ± 7.51 | 368.34 ± 6.51 | 30.82 | 28.89 |
 | replenishment | sw_ucb | 2535.99 ± 7.04 | 500.76 ± 4.80 | 28.13 | 26.48 |
 | replenishment | rotting_swa | 2431.43 ± 10.04 | 777.86 ± 19.12 | 20.02 | 11.87 |
+| replenishment | meta | 2536.23 ± 8.04 | 353.41 ± 8.66 | 30.48 | 28.55 |
 | mixed_dynamics | random | 1805.85 ± 6.52 | 2119.32 ± 4.74 | 16.69 | 16.83 |
 | mixed_dynamics | ucb1 | 3267.39 ± 17.01 | 287.85 ± 30.73 | 67.22 | 100.00 |
 | mixed_dynamics | thompson | 3006.30 ± 64.20 | 665.37 ± 88.67 | 56.65 | 93.46 |
@@ -263,6 +422,7 @@ Medias de 100 ejecuciones. Los márgenes son intervalos de confianza aproximados
 | mixed_dynamics | discounted_thompson | 3229.81 ± 6.21 | 271.48 ± 5.82 | 68.60 | 85.07 |
 | mixed_dynamics | sw_ucb | 3014.93 ± 6.50 | 549.85 ± 4.55 | 56.16 | 67.96 |
 | mixed_dynamics | rotting_swa | 2163.50 ± 10.45 | 1776.23 ± 9.36 | 11.74 | 0.00 |
+| mixed_dynamics | meta | 3245.02 ± 9.14 | 273.15 ± 11.52 | 69.45 | 94.82 |
 | contextual | random | 2457.53 ± 7.72 | 2043.49 ± 3.96 | 16.60 | 16.70 |
 | contextual | ucb1 | 4165.17 ± 5.84 | 333.88 ± 4.27 | 77.00 | 89.14 |
 | contextual | thompson | 4443.37 ± 5.48 | 56.46 ± 2.22 | 96.08 | 99.30 |
@@ -270,8 +430,9 @@ Medias de 100 ejecuciones. Los márgenes son intervalos de confianza aproximados
 | contextual | discounted_thompson | 4294.85 ± 6.34 | 203.82 ± 3.15 | 87.48 | 89.01 |
 | contextual | sw_ucb | 3824.19 ± 6.03 | 674.12 ± 4.19 | 59.08 | 48.61 |
 | contextual | rotting_swa | 3762.97 ± 4.59 | 735.26 ± 0.18 | 69.97 | 99.99 |
+| contextual | meta | 4333.48 ± 6.51 | 165.74 ± 3.63 | 90.89 | 93.76 |
 
-En el cambio, la demora se mide al cierre del primer bloque no solapado de 100 decisiones posteriores al cambio con al menos 80 elecciones del nuevo óptimo. Sliding Window UCB tardó 170 decisiones de media, UCB1 178, Discounted Thompson 203 y Thompson 733. Los cuatro llegaron en 100/100 ensayos. Discounted UCB llegó en solo 16/100, con 100 pasos de media entre esos 16. Random y SWA no llegaron en ningún ensayo. El CSV deja delay vacío cuando no se alcanza el umbral o no aplica.
+En el cambio, la demora se mide al cierre del primer bloque no solapado de 100 decisiones posteriores al cambio con al menos 80 elecciones del nuevo óptimo. Sliding Window UCB tardó 170 decisiones de media, UCB1 178, Discounted Thompson 203 y Thompson 733. Los cuatro llegaron en 100/100 ensayos. Discounted UCB llegó en solo 16/100, con 100 pasos de media entre esos 16. Random y SWA no llegaron en ningún ensayo. El Meta-Bandit alcanzó el umbral en 100/100, con una demora media de 200.0 pasos entre esas ejecuciones. El CSV deja delay vacío cuando no se alcanza el umbral o no aplica.
 
 Con agotamiento, cada política modifica sus futuras oportunidades. El pseudorregret usa el mejor brazo inmediato de su propia trayectoria. Para comparar políticas en ese entorno prioriza la recompensa acumulada. Estos resultados no demuestran transferencia a documentos reales.
 
@@ -287,9 +448,18 @@ Para una nueva política con memoria adicional, incluye ese estado en `save` y `
 
 ## Historial de versiones
 
+### v0.4.0 · Selección de expertos y presupuestos
+
+Rama `version/0.4.0` · [Resultados finales](results.csv) · [Trayectorias por presupuesto](budgets.csv)
+
+**¿Compensa aprender qué estrategia usar?** Añadimos un selector con cuatro expertos, detección de caídas de recompensa y persistencia de los estados internos. El benchmark registra las decisiones de cada experto, los reinicios y cuatro presupuestos por semilla.
+
+- **Validación.** 15 pruebas, 48 combinaciones y 4.800 trayectorias. Se reprodujeron las 4.200 filas de v0.3.0.
+- **Hallazgo.** El Meta-Bandit supera a UCB1 en 13,52 éxitos de media bajo cambio abrupto a 5.000 pasos. Thompson sigue siendo preferible en los presupuestos cortos de este ensayo. El diseño no aísla el efecto del detector frente al de combinar expertos.
+
 ### v0.3.0 · Recuperación, dinámica mixta y contexto
 
-Rama `version/0.3.0` · [Resultados de v0.3.0](results.csv)
+Rama `version/0.3.0` · [Resultados de v0.3.0](https://github.com/jorbelca/agente_neurosimbolico/blob/version/0.3.0/results.csv)
 
 **¿Qué ocurre si una acción vuelve a ser útil, cambia el entorno mientras se desgasta o conocemos el tipo de tarea?** Añadimos tres simulaciones y guardamos el aprendizaje y los generadores aleatorios de cada categoría para reanudar las ejecuciones.
 
