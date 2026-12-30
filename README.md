@@ -1,12 +1,12 @@
 # Motor de exploración autónoma
 
-**v0.1.0** · Python 3.10+ · Biblioteca estándar · Ejecución local
+**v0.2.0** · Python 3.10+ · Biblioteca estándar · Ejecución local
 
 Tienes 5.000 oportunidades para elegir entre seis acciones. Cada vez que eliges una, descubres si ha funcionado. Las otras cinco quedan sin observar. **¿Cuándo conviene repetir la mejor opción conocida y cuándo merece la pena probar otra?**
 
 Este proyecto permite experimentar con esa decisión, conocida como el problema del *multi-armed bandit*. Cada acción es un **brazo**. La **política** decide qué brazo probar. El **entorno** devuelve un éxito (1) o un fracaso (0).
 
-[Ver cómo aprende](#una-ejecución-paso-a-paso) · [Ejecutar el motor](#uso) · [Comparar resultados](#resultados-de-referencia) · [Adaptar a otro dominio](#integrar-otro-dominio)
+[Ver cómo aprende](#una-ejecución-paso-a-paso) · [Ejecutar el motor](#uso) · [Comparar resultados](#resultados-de-referencia) · [Adaptar a otro dominio](#integrar-otro-dominio) · [Historial de versiones](#historial-de-versiones)
 
 ## Una ejecución paso a paso
 
@@ -52,13 +52,21 @@ La función [`step`](engine.py) conecta una política con cualquier función que
 
 Por ejemplo, elegir F con probabilidad 0,90 puede producir un fracaso. En ese caso la recompensa es 0, pero el coste esperado de elegir F frente a la mejor alternativa disponible es también 0. **Una buena decisión puede tener un mal resultado.**
 
-### Tres formas de elegir
+### Siete formas de elegir
 
 | Política | Cómo decide | Qué permite comprobar |
 |---|---|---|
 | Random | Sortea una acción con igual probabilidad en cada paso. | Cuánto ganaríamos sin aprovechar la experiencia. |
 | UCB1 | Suma a la tasa de éxito una bonificación que crece cuando una acción queda poco explorada. | Si merece la pena volver a probar opciones poco observadas. |
 | Thompson Sampling | Sortea una tasa de éxito plausible por acción según su historial y elige la mayor. | Si la incertidumbre disponible basta para guiar la exploración. |
+| Discounted UCB | Reduce el peso de todos los intentos y éxitos anteriores en cada paso. | Cómo afecta el olvido a la exploración de UCB. |
+| Discounted Thompson | Aplica el mismo descuento a éxitos y fracasos antes de sumar la observación. | Si puede abandonar una preferencia obsoleta. |
+| Sliding Window UCB | Calcula UCB con las últimas 500 decisiones globales. | Qué ocurre al descartar completamente el pasado lejano. |
+| Rotting SWA | Compara los últimos 100 resultados de cada brazo. | Si la utilidad cae con el uso de cada acción. |
+
+El descuento es 0,995 por paso, con una vida media de unas 138 decisiones. UCB usa los recuentos efectivos para el total y para cada brazo. Un brazo sin datos tiene prioridad. Thompson mantiene el prior Beta(1,1).
+
+La variante de [Sliding-Window Average para rotting bandits](https://proceedings.neurips.cc/paper_files/paper/2017/file/97d98119037c5b8a9663cb21fb8ebf47-Paper.pdf) empieza con 100 rondas de los seis brazos. Después elige la mayor media reciente por brazo y resuelve empates por índice. La ventana es fija. Si un brazo deja de usarse, su estimación queda congelada. Ninguna política recibe las tasas de desgaste. Los parámetros se fijaron antes del ensayo y se mantuvieron en los tres entornos.
 
 ### Tres formas de cambiar el entorno
 
@@ -81,8 +89,8 @@ En el cambio abrupto, todas las políticas se enfrentan al cambio en el mismo in
 |---|---|---|
 | Decisión y aprendizaje | [engine.py](engine.py) · `Policy`, `step` | Selecciona una acción y registra su resultado. |
 | Laboratorio | [engine.py](engine.py) · `Simulation` | Genera respuestas, mide decisiones y guarda el estado en JSON. |
-| Experimento comparativo | [benchmark.py](benchmark.py) | Repite las nueve combinaciones con semillas emparejadas. |
-| Evidencia | [results.csv](results.csv) | Conserva una fila por ejecución, 900 en total. |
+| Experimento comparativo | [benchmark.py](benchmark.py) | Repite las 21 combinaciones con semillas emparejadas. |
+| Evidencia | [results.csv](results.csv) | Conserva una fila por ejecución, 2.100 en total. |
 | Pruebas | [test_engine.py](test_engine.py) | Comprueba aprendizaje, cambios, agotamiento, reproducibilidad y reinicio. |
 
 El motor funciona sin red, credenciales ni modelos externos. El presupuesto se expresa en número de decisiones. Esta versión aprende a elegir entre acciones ya definidas. La generación de acciones, la interpretación de documentos y el razonamiento simbólico quedan fuera de su alcance.
@@ -138,7 +146,7 @@ sim.run(2500)
 print(sim.policy.wins, sim.regret)
 ```
 
-Usa archivos propios y la misma versión de Python. El guardado JSON incluye contadores, historial reciente, probabilidades y generadores aleatorios. Es específico del simulador. La prueba de reinicio compara el estado final completo en las nueve combinaciones.
+Usa archivos propios y la misma versión de Python. El guardado JSON incluye contadores, historial reciente, probabilidades y generadores aleatorios. Es específico del simulador. La prueba de reinicio compara el estado final completo en las 21 combinaciones.
 
 ## Diseño experimental
 
@@ -156,28 +164,34 @@ Las probabilidades iniciales de A a F son (0.10, 0.25, 0.40, 0.55, 0.75, 0.90).
 
 ## Resultados de referencia
 
-**4.500.000 decisiones** · 3 entornos × 3 políticas × 100 semillas × 5.000 pasos.
+**10.500.000 decisiones** · 3 entornos × 7 políticas × 100 semillas × 5.000 pasos.
 
-Porcentaje medio de decisiones que produjeron un éxito. Cada bloque representa aproximadamente cinco puntos porcentuales.
+### Agotamiento · diferencia frente a UCB1
+
+Cada fila compara los éxitos de dos políticas con la misma semilla. El margen corresponde al IC del 95 % de las 100 diferencias emparejadas, sin corrección por comparaciones múltiples. Las victorias cuentan diferencias estrictamente positivas.
+
+| Política | Éxitos | Diferencia media ± margen | Victorias de 100 |
+|---|---:|---:|---:|
+| rotting_swa | 1663.67 | 68.37 ± 3.73 | 100 |
+| discounted_thompson | 1638.11 | 42.81 ± 3.11 | 100 |
+| sw_ucb | 1605.61 | 10.31 ± 2.61 | 76 |
+| discounted_ucb | 1587.93 | -7.37 ± 2.98 | 24 |
+| thompson | 1575.87 | -19.43 ± 3.19 | 7 |
+| random | 1522.34 | -72.96 ± 4.62 | 0 |
 
 ```text
-                       0%                  100%
-Estable      Random    ██████████░░░░░░░░░░  49,2 %
-             UCB1      █████████████████░░░  86,8 %
-             Thompson  ██████████████████░░  89,6 %
-
-Cambio       Random    █████████░░░░░░░░░░░  44,7 %
-             UCB1      ██████████████████░░  89,9 %
-             Thompson  ████████████████░░░░  82,1 %
-
-Agotamiento  Random    ██████░░░░░░░░░░░░░░  30,4 %
-             UCB1      ██████░░░░░░░░░░░░░░  31,9 %
-             Thompson  ██████░░░░░░░░░░░░░░  31,5 %
+Cambio en éxitos por 5.000 decisiones frente a UCB1
+Random                 ███████████████│               −73,0
+Thompson                          ████│               −19,4
+Discounted UCB                       █│                −7,4
+Sliding Window UCB                    │██             +10,3
+Discounted Thompson                   │█████████      +42,8
+Rotting SWA                           │██████████████ +68,4
 ```
 
-- **Estable.** Thompson obtiene 4.480 éxitos de media. Elegir siempre F desde el principio daría 4.500 en expectativa.
-- **Cambio.** Thompson acaba eligiendo el nuevo óptimo en el 100 % de las últimas 500 decisiones, pero UCB1 acumula 389 éxitos más de media porque se adapta antes.
-- **Agotamiento.** La ventaja de UCB1 sobre Random se reduce a 1,46 puntos porcentuales. Es el escenario donde más interesa probar políticas que tengan en cuenta el desgaste de cada acción.
+**SWA obtiene más éxitos acumulados con agotamiento**, aunque Discounted Thompson tiene menor pseudorregret. El mejor brazo disponible en cada instante depende de qué brazos ha consumido cada política. El pseudorregret compara trayectorias con referencias distintas.
+
+En el entorno estable gana Thompson clásico. Con cambio abrupto gana UCB1 y SWA deja de explorar el brazo que pasa a ser óptimo. Discounted Thompson ofrece un compromiso cuando se desconoce el tipo de cambio.
 
 ### Tabla completa
 
@@ -185,17 +199,29 @@ Medias de 100 ejecuciones. Los márgenes son intervalos de confianza aproximados
 
 | Entorno | Política | Recompensa | Pseudorregret | Óptimo % | Últimas 500 % |
 |---|---|---:|---:|---:|---:|
-| Estable | Random | 2457.90 ± 7.27 | 2041.71 ± 4.01 | 16.64 | 16.59 |
-| Estable | UCB1 | 4342.39 ± 5.53 | 157.14 ± 3.22 | 88.51 | 95.52 |
-| Estable | Thompson | 4480.13 ± 5.01 | 21.58 ± 1.47 | 98.53 | 99.79 |
-| Cambio | Random | 2235.38 ± 7.00 | 2416.22 ± 4.11 | 16.72 | 16.83 |
-| Cambio | UCB1 | 4495.12 ± 5.46 | 153.70 ± 4.69 | 90.95 | 99.62 |
-| Cambio | Thompson | 4106.29 ± 30.89 | 543.13 ± 30.15 | 86.81 | 100.00 |
-| Agotamiento | Random | 1522.34 ± 5.93 | 764.76 ± 4.83 | 16.70 | 16.72 |
-| Agotamiento | UCB1 | 1595.30 ± 7.06 | 405.71 ± 6.06 | 29.71 | 31.50 |
-| Agotamiento | Thompson | 1575.87 ± 7.82 | 500.04 ± 14.23 | 33.00 | 45.99 |
+| stationary | random | 2457.90 ± 7.27 | 2041.71 ± 4.01 | 16.64 | 16.59 |
+| stationary | ucb1 | 4342.39 ± 5.53 | 157.14 ± 3.22 | 88.51 | 95.52 |
+| stationary | thompson | 4480.13 ± 5.01 | 21.58 ± 1.47 | 98.53 | 99.79 |
+| stationary | discounted_ucb | 3560.07 ± 5.79 | 939.57 ± 3.59 | 47.22 | 46.99 |
+| stationary | discounted_thompson | 4315.84 ± 6.01 | 184.61 ± 2.80 | 88.73 | 88.60 |
+| stationary | sw_ucb | 3857.79 ± 5.68 | 642.43 ± 4.60 | 60.41 | 59.94 |
+| stationary | rotting_swa | 4255.20 ± 4.87 | 245.72 ± 0.55 | 89.90 | 99.79 |
+| non_stationary | random | 2235.38 ± 7.00 | 2416.22 ± 4.11 | 16.72 | 16.83 |
+| non_stationary | ucb1 | 4495.12 ± 5.46 | 153.70 ± 4.69 | 90.95 | 99.62 |
+| non_stationary | thompson | 4106.29 ± 30.89 | 543.13 ± 30.15 | 86.81 | 100.00 |
+| non_stationary | discounted_ucb | 3646.54 ± 4.19 | 997.99 ± 4.08 | 56.96 | 63.39 |
+| non_stationary | discounted_thompson | 4452.87 ± 4.76 | 196.18 ± 3.51 | 91.62 | 95.61 |
+| non_stationary | sw_ucb | 4011.73 ± 4.62 | 633.34 ± 4.24 | 70.66 | 77.75 |
+| non_stationary | rotting_swa | 2841.09 ± 41.59 | 1806.42 ± 41.86 | 29.97 | 0.00 |
+| depletion | random | 1522.34 ± 5.93 | 764.76 ± 4.83 | 16.70 | 16.72 |
+| depletion | ucb1 | 1595.30 ± 7.06 | 405.71 ± 6.06 | 29.71 | 31.50 |
+| depletion | thompson | 1575.87 ± 7.82 | 500.04 ± 14.23 | 33.00 | 45.99 |
+| depletion | discounted_ucb | 1587.93 ± 6.59 | 446.29 ± 3.18 | 24.24 | 22.56 |
+| depletion | discounted_thompson | 1638.11 ± 6.48 | 281.21 ± 5.92 | 34.15 | 30.00 |
+| depletion | sw_ucb | 1605.61 ± 6.58 | 379.20 ± 3.90 | 27.00 | 24.45 |
+| depletion | rotting_swa | 1663.67 ± 6.49 | 327.07 ± 5.94 | 29.54 | 20.57 |
 
-En el cambio, la demora se mide al cierre del primer bloque no solapado de 100 decisiones posteriores al cambio con al menos 80 elecciones del nuevo óptimo. UCB1 tardó 178 decisiones de media y Thompson 733. Ambos llegaron en 100/100 ensayos. Random en 0/100. El CSV deja delay vacío cuando no se alcanza el umbral o no aplica.
+En el cambio, la demora se mide al cierre del primer bloque no solapado de 100 decisiones posteriores al cambio con al menos 80 elecciones del nuevo óptimo. Sliding Window UCB tardó 170 decisiones de media, UCB1 178, Discounted Thompson 203 y Thompson 733. Los cuatro llegaron en 100/100 ensayos. Discounted UCB llegó en solo 16/100, con 100 pasos de media entre esos 16. Random y SWA no llegaron en ningún ensayo. El CSV deja delay vacío cuando no se alcanza el umbral o no aplica.
 
 Con agotamiento, cada política modifica sus futuras oportunidades. El pseudorregret usa el mejor brazo inmediato de su propia trayectoria. Para comparar políticas en ese entorno prioriza la recompensa acumulada. Estos resultados no demuestran transferencia a documentos reales.
 
@@ -209,6 +235,26 @@ Con agotamiento, cada política modifica sus futuras oportunidades. El pseudorre
 
 Para una nueva política con memoria adicional, incluye ese estado en `save` y `load`. Si cambias el número de semillas, recalcula el valor crítico de Student en [benchmark.py](benchmark.py), fijado en 1,984 para 100 ejecuciones.
 
-## Git
+## Historial de versiones
 
-main conserva la base inicial. La primera entrega está en version/0.1.0. Crea cada rama version/X.Y.Z desde la última versión validada. Ejecuta las pruebas y actualiza resultados y documentación antes de cerrar cada versión.
+### v0.2.0 · Políticas adaptativas
+
+[Rama version/0.2.0](https://github.com/jorbelca/agente_neurosimbolico/tree/version/0.2.0) · [Resultados de v0.2.0](https://github.com/jorbelca/agente_neurosimbolico/blob/version/0.2.0/results.csv)
+
+**¿Cuándo conviene olvidar experiencias antiguas?** Incorporamos Discounted UCB, Discounted Thompson, Sliding Window UCB y Rotting SWA. El motor guarda y recupera los recuentos ponderados y las ventanas de cada política. El benchmark compara cada estrategia con UCB1 usando las mismas semillas en el entorno de agotamiento.
+
+- **Validación.** 9 pruebas, 7 políticas y 2.100 ejecuciones. Las 900 ejecuciones originales reprodujeron los resultados de v0.1.0.
+- **Hallazgo.** Con agotamiento, SWA logró 68,37 éxitos más que UCB1 por cada 5.000 decisiones y lo superó en las 100 semillas. Con cambio abrupto, SWA no alcanzó el umbral de adaptación en ninguna de ellas.
+
+### v0.1.0 · Motor y simulador iniciales
+
+[Rama version/0.1.0](https://github.com/jorbelca/agente_neurosimbolico/tree/version/0.1.0) · [Resultados de v0.1.0](https://github.com/jorbelca/agente_neurosimbolico/blob/version/0.1.0/results.csv)
+
+**¿Aprende el motor a elegir mejor que al azar?** Implementamos el ciclo de decisión con recompensa binaria, las políticas Random, UCB1 y Thompson Sampling, y tres entornos simulados. Añadimos guardado y reanudación en JSON y exportación de resultados por semilla en CSV.
+
+- **Validación.** 6 pruebas, 3 políticas y 900 ejecuciones. Verificamos que una pausa y reanudación conserva el estado exacto de la simulación.
+- **Hallazgo.** Thompson eligió el brazo óptimo en el 99,79 % de las últimas 500 decisiones en el entorno estable. Con agotamiento, UCB1 superó a Random en un 4,79 % de recompensa, lo que motivó el estudio de políticas adaptativas.
+
+### Cómo documentar cada entrega
+
+Crea la rama `version/X.Y.Z` desde `main` actualizado. Antes de fusionarla, añade una entrada al principio de este historial con el enlace a la rama, el objetivo, los cambios y las pruebas realizadas. Si cambia el experimento, enlaza sus resultados y resume el hallazgo principal y sus límites. Conserva las entradas anteriores.
