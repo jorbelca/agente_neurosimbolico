@@ -1,6 +1,25 @@
-# Motor de exploración autónoma
+# Agente neurosimbólico para investigar el rendimiento en running
 
 **v0.4.0** · Python 3.10+ · Biblioteca estándar · Ejecución local
+
+El objetivo del proyecto es construir un **agente autónomo que busque artículos científicos sobre rendimiento en running, contraste sus resultados y decida qué investigar después**. Su motor de exploración es genérico y se puede reutilizar en otros dominios cambiando las acciones disponibles y los criterios de éxito.
+
+**Estado de la v0.4.0.** El motor ya aprende a elegir entre estrategias en seis entornos simulados. Quedan por implementar la búsqueda de artículos reales, la lectura mediante modelos neuronales y el razonamiento simbólico sobre la evidencia.
+
+## Del problema científico al motor genérico
+
+Imagina que queremos saber si el entrenamiento de fuerza mejora la economía de carrera en corredores de fondo. Con un presupuesto de 100 consultas, ¿cuántas dedicaríamos a buscar por palabras clave, seguir referencias o localizar estudios con resultados contrarios?
+
+| Componente | Función en el agente | Estado |
+|---|---|---|
+| Motor genérico | Aprende qué acción elegir a partir de los éxitos observados. | Implementado y evaluado en simulación |
+| Búsqueda científica | Ejecuta consultas y descarta artículos duplicados. | Pendiente |
+| Lectura neuronal | Extrae población, intervención, resultados y fragmentos que los respaldan. | Pendiente |
+| Razonamiento simbólico | Aplica reglas para determinar qué estudios son comparables y qué conclusiones admite su diseño. | Pendiente |
+
+Una consulta podría contar como éxito si descubre un estudio nuevo, pertinente y verificable, tanto si apoya la hipótesis como si la contradice. El motor solo necesita recibir esa señal para actualizar su siguiente decisión.
+
+## Cómo se prueba el motor en simulación
 
 Tienes 5.000 oportunidades para elegir entre seis acciones. Cada vez que eliges una, descubres si ha funcionado. Las otras cinco quedan sin observar. **¿Cuándo conviene repetir la mejor opción conocida y cuándo merece la pena probar otra?**
 
