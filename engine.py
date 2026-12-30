@@ -6,7 +6,8 @@ from collections import deque
 from pathlib import Path
 
 DISCOUNTED = ("discounted_ucb", "discounted_thompson")
-POLICIES = ("random", "ucb1", "thompson", *DISCOUNTED, "sw_ucb", "rotting_swa")
+EXPERTS = ("ucb1", "thompson", "discounted_thompson", "rotting_swa")
+POLICIES = ("random", "ucb1", "thompson", *DISCOUNTED, "sw_ucb", "rotting_swa", "meta")
 DISCOUNT = .995
 WINDOW = 500
 ARM_WINDOW = 100
@@ -26,6 +27,14 @@ class Policy:
             raise ValueError("Invalid policy or action count")
         self.name = name
         self.rng = random.Random(f"policy:{seed}")
+        self._reset(size)
+        if name == "meta":
+            self.selector = Policy("discounted_thompson", len(EXPERTS), f"selector:{seed}")
+            self.experts = [Policy(key, size, seed) for key in EXPERTS]
+            self.selected = None
+            self.resets = 0
+
+    def _reset(self, size):
         self.n = [0] * size
         self.wins = [0] * size
 
@@ -35,11 +44,33 @@ class Policy:
         self.window = deque()
         self.histories = [deque() for _ in range(size)]
 
+    def restore(self, record):
+        self.n, self.wins = record["n"], record["wins"]
+        if "counts" in record:
+            self.counts, self.scores = record["counts"], record["scores"]
+            self.window = deque(record["window"])
+            self.histories = list(map(deque, record["histories"]))
+        if self.name == "meta":
+            self.resets = record["resets"]
+            for child, state in zip([self.selector, *self.experts], record["children"], strict=True):
+                child.restore(state)
+                version, values, gauss = state["rng"]
+                child.rng.setstate((version, tuple(values), gauss))
+
     def snapshot(self):
-        return dict(n=self.n, wins=self.wins, counts=self.counts, scores=self.scores,
+        data = dict(n=self.n, wins=self.wins, counts=self.counts, scores=self.scores,
                     window=list(self.window), histories=list(map(list, self.histories)))
 
+        if self.name == "meta":
+            data["resets"] = self.resets
+            data["children"] = [dict(child.snapshot(), rng=child.rng.getstate())
+                                for child in [self.selector, *self.experts]]
+        return data
+
     def select(self):
+        if self.name == "meta":
+            self.selected = self.selector.select()
+            return self.experts[self.selected].select()
         n, w = self.n, self.wins
         if self.name == "random":
             return self.rng.randrange(len(n))
@@ -60,6 +91,14 @@ class Policy:
     def update(self, action, reward):
         if reward not in (0, 1):
             raise ValueError("Expected binary reward")
+        if self.name == "meta":
+            if self.selected is None:
+                raise RuntimeError("Call select before update")
+            self.selector.update(self.selected, reward)
+            self.selected = None
+            for expert in self.experts:
+                expert.update(action, reward)
+            self._monitor(reward)
         self.n[action] += 1
         self.wins[action] += reward
         if self.name in DISCOUNTED:
@@ -83,6 +122,25 @@ class Policy:
             return
         self.counts[action] += 1
         self.scores[action] += reward
+
+    def _monitor(self, reward):
+        # Compare adjacent 50-observation blocks every 10 steps, using observed rewards only.
+        self.window.append(reward)
+        if len(self.window) < 100:
+            return
+        prev = sum(self.window[i] for i in range(50)) / 50
+        recent = sum(self.window[i] for i in range(50, 100)) / 50
+        p = (prev + recent) / 2
+        if prev - recent > max(.25, 3 * math.sqrt(p * (1 - p) * 2 / 50)):
+            self.resets += 1
+            self.window.clear()
+            self.selector.counts = [0] * len(EXPERTS)
+            self.selector.scores = [0] * len(EXPERTS)
+            for expert in self.experts:
+                expert._reset(len(self.n))
+        else:
+            for _ in range(10):
+                self.window.popleft()
 
 
 def step(policy, execute):
@@ -174,11 +232,7 @@ class Simulation:
         sim = cls(data["scenario"], data["name"], data["seed"])
         records = [data, *data.get("contexts", [])]
         for q, record in zip([sim.policy, *sim.contexts], records, strict=True):
-            q.n, q.wins = record["n"], record["wins"]
-            if "counts" in record:  # v0.1.0 stored lifetime totals only.
-                q.counts, q.scores = record["counts"], record["scores"]
-                q.window.extend(record["window"])
-                q.histories = list(map(deque, record["histories"]))
+            q.restore(record)
         for key in ("p", "t", "regret", "hits", "delay"):
             setattr(sim, key, data[key])
         sim.tail.extend(data["tail"])

@@ -1,4 +1,5 @@
 import math
+from benchmark import BUDGETS, trajectory
 from engine import CONTEXTS, DECAY, RECOVERY
 import tempfile
 import unittest
@@ -8,6 +9,43 @@ from engine import AFTER, BASE, CHANGE, POLICIES, SCENARIOS, Policy, Simulation,
 
 
 class EngineTests(unittest.TestCase):
+    def test_meta_credit_and_feedback(self):
+        policy = Policy("meta", 3, 5)
+        with self.assertRaises(RuntimeError):
+            policy.update(0, 1)
+        for _ in range(50):
+            action = policy.select()
+            selected = policy.selected
+            before = list(policy.selector.n)
+            policy.update(action, 1)
+            before[selected] += 1
+            self.assertEqual(policy.selector.n, before)
+            for expert in policy.experts:
+                self.assertEqual(expert.n, policy.n)
+                self.assertEqual(expert.wins, policy.wins)
+
+    def test_meta_drop_reset_keeps_lifetime_totals(self):
+        policy = Policy("meta", 2, 8)
+        for t in range(100):
+            step(policy, lambda arm: int(t < 50))
+        self.assertEqual(policy.resets, 1)
+        self.assertEqual(sum(policy.selector.n), 100)
+        self.assertEqual(sum(policy.n), 100)
+        self.assertEqual(sum(policy.wins), 50)
+        self.assertEqual(sum(policy.selector.counts), 0)
+        for expert in policy.experts:
+            self.assertEqual(sum(expert.n), 0)
+
+    def test_meta_budgets(self):
+        for scenario in SCENARIOS:
+            rows = list(trajectory(scenario, "meta", 8))
+            self.assertEqual(tuple(r[0] for r in rows), BUDGETS)
+            for budget, metrics, choices in rows:
+                self.assertEqual(sum(choices[:-1]), budget)
+                sim = Simulation(scenario, "meta", 8)
+                sim.run(budget)
+                self.assertEqual(sum(sim.policy.wins), metrics[0])
+
     def test_generic_feedback(self):
         policy = Policy("ucb1", 2, 0)
         for _ in range(100):
