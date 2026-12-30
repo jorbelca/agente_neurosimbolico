@@ -1,0 +1,31 @@
+"""Run paired simulations and export per-seed observations."""
+import csv
+from statistics import mean, stdev
+from engine import Simulation, SCENARIOS, POLICIES
+
+STEPS = 5000
+SEEDS = 100
+
+
+def main():
+    with open("results.csv", "w", newline="") as out:
+        writer = csv.writer(out)
+        writer.writerow("scenario policy seed reward regret optimal_pct last500_pct delay".split())
+        for scenario in SCENARIOS:
+            for name in POLICIES:
+                rows = []
+                for seed in range(SEEDS):
+                    sim = Simulation(scenario, name, seed)
+                    sim.run(STEPS)
+                    row = (sum(sim.policy.wins), sim.regret, 100*sim.hits/STEPS,
+                           100*mean(sim.tail), sim.delay)
+                    writer.writerow((scenario, name, seed, *row))
+                    rows.append(row)
+                *metrics, delays = zip(*rows)
+                stats = [f"{mean(x):.2f} ± {1.984*stdev(x)/SEEDS**.5:.2f}" for x in metrics]
+                observed = [d for d in delays if d is not None]
+                print(scenario, name, *stats, len(observed), mean(observed) if observed else "-", flush=True)
+
+
+if __name__ == "__main__":
+    main()
