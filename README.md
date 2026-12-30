@@ -1,6 +1,6 @@
 # Motor de exploración autónoma
 
-**v0.2.0** · Python 3.10+ · Biblioteca estándar · Ejecución local
+**v0.3.0** · Python 3.10+ · Biblioteca estándar · Ejecución local
 
 Tienes 5.000 oportunidades para elegir entre seis acciones. Cada vez que eliges una, descubres si ha funcionado. Las otras cinco quedan sin observar. **¿Cuándo conviene repetir la mejor opción conocida y cuándo merece la pena probar otra?**
 
@@ -68,7 +68,7 @@ El descuento es 0,995 por paso, con una vida media de unas 138 decisiones. UCB u
 
 La variante de [Sliding-Window Average para rotting bandits](https://proceedings.neurips.cc/paper_files/paper/2017/file/97d98119037c5b8a9663cb21fb8ebf47-Paper.pdf) empieza con 100 rondas de los seis brazos. Después elige la mayor media reciente por brazo y resuelve empates por índice. La ventana es fija. Si un brazo deja de usarse, su estimación queda congelada. Ninguna política recibe las tasas de desgaste. Los parámetros se fijaron antes del ensayo y se mantuvieron en los tres entornos.
 
-### Tres formas de cambiar el entorno
+### Seis formas de cambiar el entorno
 
 ```mermaid
 flowchart TD
@@ -76,6 +76,9 @@ flowchart TD
     Q -->|"Nada"| S["Estable"]
     Q -->|"El paso del tiempo"| N["Cambio abrupto"]
     Q -->|"El uso de cada acción"| D["Agotamiento"]
+    Q -->|"Descanso"| R["Recuperación tras el uso"]
+    Q -->|"Uso y cambio externo"| M["Dinámica mixta"]
+    Q -->|"Categoría observada"| C["Contextual"]
     S --> S1["F sigue siendo la mejor"]
     N --> N1["Tras 2.000 decisiones A sustituye a F"]
     D --> D1["Cada elección reduce el rendimiento futuro de ese brazo"]
@@ -89,8 +92,8 @@ En el cambio abrupto, todas las políticas se enfrentan al cambio en el mismo in
 |---|---|---|
 | Decisión y aprendizaje | [engine.py](engine.py) · `Policy`, `step` | Selecciona una acción y registra su resultado. |
 | Laboratorio | [engine.py](engine.py) · `Simulation` | Genera respuestas, mide decisiones y guarda el estado en JSON. |
-| Experimento comparativo | [benchmark.py](benchmark.py) | Repite las 21 combinaciones con semillas emparejadas. |
-| Evidencia | [results.csv](results.csv) | Conserva una fila por ejecución, 2.100 en total. |
+| Experimento comparativo | [benchmark.py](benchmark.py) | Repite las 42 combinaciones con semillas emparejadas. |
+| Evidencia | [results.csv](results.csv) | Conserva una fila por ejecución, 4.200 en total. |
 | Pruebas | [test_engine.py](test_engine.py) | Comprueba aprendizaje, cambios, agotamiento, reproducibilidad y reinicio. |
 
 El motor funciona sin red, credenciales ni modelos externos. El presupuesto se expresa en número de decisiones. Esta versión aprende a elegir entre acciones ya definidas. La generación de acciones, la interpretación de documentos y el razonamiento simbólico quedan fuera de su alcance.
@@ -146,7 +149,7 @@ sim.run(2500)
 print(sim.policy.wins, sim.regret)
 ```
 
-Usa archivos propios y la misma versión de Python. El guardado JSON incluye contadores, historial reciente, probabilidades y generadores aleatorios. Es específico del simulador. La prueba de reinicio compara el estado final completo en las 21 combinaciones.
+Usa archivos propios y la misma versión de Python. El guardado JSON incluye contadores, historial reciente, probabilidades y generadores aleatorios. Es específico del simulador. La prueba de reinicio compara el estado final completo en las 42 combinaciones.
 
 ## Diseño experimental
 
@@ -161,10 +164,36 @@ Las probabilidades iniciales de A a F son (0.10, 0.25, 0.40, 0.55, 0.75, 0.90).
 - **stationary** mantiene esas probabilidades.
 - **non_stationary** cambia a (0.95, 0.60, 0.40, 0.30, 0.20, 0.05) tras 2.000 decisiones.
 - **depletion** usa pᵢ(n) = pᵢ(0) exp(−λᵢ n) tras n usos de ese brazo. Las tasas elegidas para el ensayo son (0.0001, 0.0002, 0.0004, 0.0008, 0.0015, 0.003).
+- **replenishment** desgasta el brazo elegido multiplicando su probabilidad actual por exp(−λᵢ). Cada brazo inactivo recupera el 0,2 % de la distancia a su probabilidad inicial por paso. Una pausa de 347 pasos recupera aproximadamente la mitad de la pérdida.
+- **mixed_dynamics** mantiene la fórmula de agotamiento. Desde la decisión 2.001 sustituye la base inicial por la de `non_stationary` y conserva el número de usos y la tasa de desgaste de cada brazo.
+- **contextual** sortea una categoría uniforme antes de cada decisión. Las siete estrategias usan una instancia independiente por categoría. Sus ventanas y descuentos avanzan solo cuando se observa esa categoría. La semilla fija la misma secuencia para todas las estrategias. La política recibe la categoría mediante la selección de instancia y desconoce las probabilidades.
+
+| Categoría | A | B | C | D | E | F |
+|---|---:|---:|---:|---:|---:|---:|
+| 0 | 10 % | 25 % | 40 % | 55 % | 75 % | **90 %** |
+| 1 | 40 % | 55 % | 75 % | **90 %** | 10 % | 25 % |
+| 2 | 75 % | **90 %** | 10 % | 25 % | 40 % | 55 % |
+
+En este diseño, conociendo la categoría y la matriz se esperan 4.500 éxitos de 5.000. Sin observar la categoría, el mejor brazo fijo consigue en expectativa 2.833,33. Las categorías son independientes entre pasos. El motor no generaliza a categorías nuevas.
+
+Para reproducir una ejecución, usa `Simulation("contextual", "thompson", seed=42)` y llama a `run(5000)`. Consulta `sim.policy.n` para los totales y `sim.contexts[c].n` para los intentos de cada categoría. El guardado incluye los historiales por categoría y el generador de contextos.
 
 ## Resultados de referencia
 
-**10.500.000 decisiones** · 3 entornos × 7 políticas × 100 semillas × 5.000 pasos.
+**21.000.000 decisiones** · 6 entornos × 7 políticas × 100 semillas × 5.000 pasos.
+
+### Qué política obtuvo más éxitos en cada entorno
+
+| Entorno | Mayor recompensa media | Éxitos de 5.000 |
+|---|---|---:|
+| Estable | Thompson | 4.480,13 |
+| Cambio abrupto | UCB1 | 4.495,12 |
+| Agotamiento | Rotting SWA | 1.663,67 |
+| Recuperación | UCB1 | 2.560,07 |
+| Dinámica mixta | UCB1 | 3.267,39 |
+| Contextual | Thompson por categoría | 4.443,37 |
+
+Compara las políticas dentro de cada entorno. La dificultad y el rendimiento máximo cambian de una fila a otra. Con recuperación, UCB1 aventaja a Discounted Thompson en solo 9,32 éxitos de 5.000. En el entorno contextual, SWA termina con un 99,99 % de elecciones óptimas, pero dedica 600 decisiones por categoría a inicializar sus ventanas. Thompson acumula más éxitos durante el ensayo.
 
 ### Agotamiento · diferencia frente a UCB1
 
@@ -220,6 +249,27 @@ Medias de 100 ejecuciones. Los márgenes son intervalos de confianza aproximados
 | depletion | discounted_thompson | 1638.11 ± 6.48 | 281.21 ± 5.92 | 34.15 | 30.00 |
 | depletion | sw_ucb | 1605.61 ± 6.58 | 379.20 ± 3.90 | 27.00 | 24.45 |
 | depletion | rotting_swa | 1663.67 ± 6.49 | 327.07 ± 5.94 | 29.54 | 20.57 |
+| replenishment | random | 2184.04 ± 6.80 | 1376.76 ± 6.89 | 16.65 | 16.59 |
+| replenishment | ucb1 | 2560.07 ± 8.05 | 271.67 ± 4.82 | 31.97 | 29.76 |
+| replenishment | thompson | 2500.35 ± 12.40 | 262.07 ± 13.97 | 26.60 | 27.52 |
+| replenishment | discounted_ucb | 2497.99 ± 6.33 | 597.33 ± 3.90 | 26.66 | 25.62 |
+| replenishment | discounted_thompson | 2550.75 ± 7.51 | 368.34 ± 6.51 | 30.82 | 28.89 |
+| replenishment | sw_ucb | 2535.99 ± 7.04 | 500.76 ± 4.80 | 28.13 | 26.48 |
+| replenishment | rotting_swa | 2431.43 ± 10.04 | 777.86 ± 19.12 | 20.02 | 11.87 |
+| mixed_dynamics | random | 1805.85 ± 6.52 | 2119.32 ± 4.74 | 16.69 | 16.83 |
+| mixed_dynamics | ucb1 | 3267.39 ± 17.01 | 287.85 ± 30.73 | 67.22 | 100.00 |
+| mixed_dynamics | thompson | 3006.30 ± 64.20 | 665.37 ± 88.67 | 56.65 | 93.46 |
+| mixed_dynamics | discounted_ucb | 2823.85 ± 6.29 | 799.71 ± 3.90 | 47.97 | 56.52 |
+| mixed_dynamics | discounted_thompson | 3229.81 ± 6.21 | 271.48 ± 5.82 | 68.60 | 85.07 |
+| mixed_dynamics | sw_ucb | 3014.93 ± 6.50 | 549.85 ± 4.55 | 56.16 | 67.96 |
+| mixed_dynamics | rotting_swa | 2163.50 ± 10.45 | 1776.23 ± 9.36 | 11.74 | 0.00 |
+| contextual | random | 2457.53 ± 7.72 | 2043.49 ± 3.96 | 16.60 | 16.70 |
+| contextual | ucb1 | 4165.17 ± 5.84 | 333.88 ± 4.27 | 77.00 | 89.14 |
+| contextual | thompson | 4443.37 ± 5.48 | 56.46 ± 2.22 | 96.08 | 99.30 |
+| contextual | discounted_ucb | 3539.06 ± 5.73 | 958.87 ± 3.67 | 46.50 | 47.06 |
+| contextual | discounted_thompson | 4294.85 ± 6.34 | 203.82 ± 3.15 | 87.48 | 89.01 |
+| contextual | sw_ucb | 3824.19 ± 6.03 | 674.12 ± 4.19 | 59.08 | 48.61 |
+| contextual | rotting_swa | 3762.97 ± 4.59 | 735.26 ± 0.18 | 69.97 | 99.99 |
 
 En el cambio, la demora se mide al cierre del primer bloque no solapado de 100 decisiones posteriores al cambio con al menos 80 elecciones del nuevo óptimo. Sliding Window UCB tardó 170 decisiones de media, UCB1 178, Discounted Thompson 203 y Thompson 733. Los cuatro llegaron en 100/100 ensayos. Discounted UCB llegó en solo 16/100, con 100 pasos de media entre esos 16. Random y SWA no llegaron en ningún ensayo. El CSV deja delay vacío cuando no se alcanza el umbral o no aplica.
 
@@ -236,6 +286,15 @@ Con agotamiento, cada política modifica sus futuras oportunidades. El pseudorre
 Para una nueva política con memoria adicional, incluye ese estado en `save` y `load`. Si cambias el número de semillas, recalcula el valor crítico de Student en [benchmark.py](benchmark.py), fijado en 1,984 para 100 ejecuciones.
 
 ## Historial de versiones
+
+### v0.3.0 · Recuperación, dinámica mixta y contexto
+
+Rama `version/0.3.0` · [Resultados de v0.3.0](results.csv)
+
+**¿Qué ocurre si una acción vuelve a ser útil, cambia el entorno mientras se desgasta o conocemos el tipo de tarea?** Añadimos tres simulaciones y guardamos el aprendizaje y los generadores aleatorios de cada categoría para reanudar las ejecuciones.
+
+- **Validación.** 12 pruebas, 42 combinaciones y 4.200 ejecuciones. Las 2.100 filas de v0.2.0 se reprodujeron exactamente.
+- **Hallazgo.** UCB1 obtuvo la mayor recompensa media con recuperación y dinámica mixta. Thompson eligió el brazo óptimo en el 96,08 % de los pasos con contexto observable. Los resultados dependen de la recuperación elegida y de que las categorías se conozcan antes de decidir.
 
 ### v0.2.0 · Políticas adaptativas
 
