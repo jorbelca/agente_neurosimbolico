@@ -1,10 +1,10 @@
 # Agente neurosimbólico para investigar el rendimiento en running
 
-**v0.4.0** · Python 3.10+ · Biblioteca estándar · Ejecución local
+**v0.5.0** · Python 3.10+ · Biblioteca estándar · Ejecución local
 
 El objetivo del proyecto es construir un **agente autónomo que busque artículos científicos sobre rendimiento en running, contraste sus resultados y decida qué investigar después**. Su motor de exploración es genérico y se puede reutilizar en otros dominios cambiando las acciones disponibles y los criterios de éxito.
 
-**Estado de la v0.4.0.** El motor ya aprende a elegir entre estrategias en seis entornos simulados. Quedan por implementar la búsqueda de artículos reales, la lectura mediante modelos neuronales y el razonamiento simbólico sobre la evidencia.
+**Estado de la v0.5.0.** El motor aprende en siete entornos simulados. [Knowledge Discovery](#knowledge-discovery) añade un corpus sintético, memoria de evidencias y reglas de novedad y contradicción. La integración con artículos reales y la extracción neuronal siguen pendientes.
 
 ## Del problema científico al motor genérico
 
@@ -13,11 +13,93 @@ Imagina que queremos saber si el entrenamiento de fuerza mejora la economía de 
 | Componente | Función en el agente | Estado |
 |---|---|---|
 | Motor genérico | Aprende qué acción elegir a partir de los éxitos observados. | Implementado y evaluado en simulación |
-| Búsqueda científica | Ejecuta consultas y descarta artículos duplicados. | Pendiente |
+| Búsqueda científica | Ejecuta consultas y descarta artículos duplicados. | Simulado por identificador |
 | Lectura neuronal | Extrae población, intervención, resultados y fragmentos que los respaldan. | Pendiente |
-| Razonamiento simbólico | Aplica reglas para determinar qué estudios son comparables y qué conclusiones admite su diseño. | Pendiente |
+| Razonamiento simbólico | Aplica reglas para determinar qué estudios son comparables y qué conclusiones admite su diseño. | Solo reglas sobre etiquetas sintéticas |
 
 Una consulta podría contar como éxito si descubre un estudio nuevo, pertinente y verificable, tanto si apoya la hipótesis como si la contradice. El motor solo necesita recibir esa señal para actualizar su siguiente decisión.
+
+## Knowledge Discovery
+
+**¿Conviene seguir consultando una fuente muy precisa cuando empieza a devolver los mismos estudios?** En este entorno cada decisión recupera un registro. El valor de ese resultado depende de lo que ya se ha descubierto en cualquiera de las seis fuentes.
+
+```mermaid
+flowchart TD
+    A["Política"] --> B["Elegir una fuente"]
+    B --> C{"¿Documento nuevo, relevante y de calidad ≥ 0,5?"}
+    C -->|No| D["Recompensa 0"]
+    C -->|Sí| E["Guardar el ID como evidencia"]
+    E --> F{"¿Es nueva la combinación de hipótesis, concepto y postura?"}
+    F -->|No| D
+    F -->|Sí| G["Recompensa 1"]
+    G --> A
+    D --> A
+```
+
+Por ejemplo, dos artículos que apoyan la misma afirmación aportan dos referencias y un punto. Un tercer artículo con la postura contraria añade otro punto y completa un par de evidencias opuestas. El agente no decide cuál es correcta.
+
+### Corpus y fuentes
+
+Cada semilla genera 10.000 registros de índice con 8.000 documentos únicos y 2.000 copias. De los únicos, 1.200 son relevantes y 120 de esos 1.200 tienen postura contraria. La calidad es un valor uniforme sintético. Hay 20 temas, 200 conceptos y 50 hipótesis. Cada documento contiene una sola afirmación. Los 100 corpus ofrecen en promedio 392,44 afirmaciones distintas que pasan los filtros.
+
+Cada fuente selecciona con reemplazo un registro de su subconjunto especializado con la probabilidad indicada. En el resto de consultas muestrea el índice completo. Los nombres representan perfiles de recuperación simulados. No se procesan textos, autores, fechas ni redes de citas reales.
+
+| Fuente | Subconjunto | Probabilidad |
+|---|---|---:|
+| keywords | Índice completo | 0 % de especialización |
+| semantic | Relevantes | 55 % |
+| citations | Relevantes con calidad ≥ 0,8 | 85 % |
+| authors | Relevantes de las primeras 15 hipótesis | 75 % |
+| recent | Relevantes de la segunda mitad del índice de documentos únicos barajado | 40 % |
+| counter | Relevantes con postura contraria | 65 % |
+
+### Ejecutar y reanudar
+
+```python
+from discovery import KnowledgeDiscovery
+
+sim = KnowledgeDiscovery("meta", seed=42)
+sim.run(500)
+sim.save("discovery.local.json")
+sim = KnowledgeDiscovery.load("discovery.local.json")
+sim.run(4500)
+print(sim.metrics())
+print(next(iter(sim.evidence.items())))  # Afirmación e identificadores de respaldo
+```
+
+Ejecuta `python3 benchmark_discovery.py` para regenerar [discovery.csv](discovery.csv). El entorno reutiliza `Policy` y `step` de [engine.py](engine.py). [discovery.py](discovery.py) mantiene la memoria y las fuentes. El benchmark usa cuatro procesos y las mismas semillas 0–99 para las ocho políticas. Se emparejan corpus y secuencia aleatoria por fuente. Las políticas solo reciben la recompensa binaria. Los cuatro presupuestos son cortes de las mismas 800 trayectorias, con 4 millones de consultas en total.
+
+### Afirmaciones nuevas por presupuesto
+
+Medias y márgenes de los intervalos aproximados del 95 % sobre 100 semillas. Cada afirmación cuenta una vez aunque aparezca en varios documentos.
+
+| Política | 100 | 500 | 1.000 | 5.000 |
+|---|---:|---:|---:|---:|
+| random | 34.96 ± 0.81 | 134.27 ± 1.57 | 208.10 ± 1.79 | 347.92 ± 2.20 |
+| ucb1 | 49.09 ± 0.84 | 166.41 ± 1.48 | 229.71 ± 1.82 | 345.03 ± 2.32 |
+| thompson | 59.88 ± 0.91 | 172.93 ± 1.53 | 220.64 ± 1.85 | 328.65 ± 2.67 |
+| discounted_ucb | 47.56 ± 0.77 | 158.83 ± 1.72 | 224.24 ± 1.85 | 348.70 ± 2.25 |
+| discounted_thompson | 58.89 ± 0.88 | 171.35 ± 1.52 | 229.57 ± 1.81 | 351.03 ± 2.30 |
+| sw_ucb | 49.09 ± 0.84 | 166.41 ± 1.48 | 227.24 ± 1.85 | 348.85 ± 2.25 |
+| rotting_swa | 35.45 ± 0.76 | 134.54 ± 1.51 | 226.10 ± 1.78 | 351.87 ± 2.72 |
+| meta | 56.39 ± 1.01 | 169.91 ± 1.59 | 227.26 ± 1.78 | 349.15 ± 2.44 |
+
+**El presupuesto cambia la elección.** A 100 consultas Thompson obtiene 24,92 afirmaciones más que Random. A 5.000 dedica el 55,2 % de sus consultas a citas y termina con 328,65 afirmaciones, frente a las 347,92 de Random. SWA alcanza la mayor media final, pero su diferencia emparejada frente a Thompson con descuento es de 0,84 ± 1,51. Ese intervalo incluye cero. A 1.000, la ventaja de UCB1 sobre Thompson con descuento también es incierta (0,14 ± 0,58). Estas comparaciones son descriptivas y no están ajustadas por selección múltiple.
+
+### Cobertura y redundancia a 5.000 consultas
+
+| Política | Docs. únicos | Aceptados | Conceptos | Afirmaciones contrarias | Pares opuestos | Consultas repetidas |
+|---|---:|---:|---:|---:|---:|---:|
+| random | 2606.75 | 489.62 | 181.54 | 57.62 | 33.34 | 2393.25 |
+| ucb1 | 2307.45 | 483.32 | 181.05 | 57.37 | 32.90 | 2692.55 |
+| thompson | 1836.53 | 448.27 | 177.71 | 56.49 | 30.77 | 3163.47 |
+| discounted_ucb | 2545.66 | 490.75 | 181.68 | 57.57 | 33.48 | 2454.34 |
+| discounted_thompson | 2487.55 | 495.81 | 182.15 | 57.50 | 33.53 | 2512.45 |
+| sw_ucb | 2528.81 | 491.35 | 181.68 | 57.56 | 33.49 | 2471.19 |
+| rotting_swa | 2847.57 | 499.11 | 182.47 | 56.66 | 33.10 | 2152.43 |
+| meta | 2358.16 | 491.88 | 181.98 | 57.29 | 33.27 | 2641.84 |
+
+Los ocho métodos cubrieron las 50 hipótesis y los 20 temas al final. Las consultas repetidas incluyen tanto copias del índice como nuevas visitas al mismo documento. La recompensa favorece la novedad, sin bonificar la corroboración independiente. Contar posturas opuestas sobre etiquetas predefinidas no demuestra que el motor sepa resolver contradicciones científicas.
 
 ## Cómo se prueba el motor en simulación
 
@@ -142,9 +224,11 @@ En el cambio abrupto, todas las políticas se enfrentan al cambio en el mismo in
 | Evidencia | [results.csv](results.csv) | Conserva una fila por ejecución, 4.800 en total. |
 | Pruebas | [test_engine.py](test_engine.py) | Comprueba aprendizaje, cambios, agotamiento, reproducibilidad y reinicio. |
 
-El motor funciona sin red, credenciales ni modelos externos. El presupuesto se expresa en número de decisiones. Esta versión aprende a elegir entre acciones ya definidas. La generación de acciones, la interpretación de documentos y el razonamiento simbólico quedan fuera de su alcance.
+El motor funciona sin red, credenciales ni modelos externos. El presupuesto se expresa en número de decisiones. Esta versión aprende a elegir entre acciones ya definidas. La generación de acciones y la interpretación de texto científico quedan fuera de su alcance.
 
 ## Uso
+
+Para el entorno documental ejecuta `python3 benchmark_discovery.py`. Los comandos siguientes ejecutan las pruebas y el benchmark clásico por separado.
 
 Python 3.10 o posterior, solo biblioteca estándar. Ejecución de referencia con Python 3.15.3. Desde la raíz del repositorio:
 
@@ -225,6 +309,8 @@ En este diseño, conociendo la categoría y la matriz se esperan 4.500 éxitos d
 Para reproducir una ejecución, usa `Simulation("contextual", "thompson", seed=42)` y llama a `run(5000)`. Consulta `sim.policy.n` para los totales y `sim.contexts[c].n` para los intentos de cada categoría. El guardado incluye los historiales por categoría y el generador de contextos.
 
 ## Resultados de referencia
+
+Los siguientes resultados corresponden a los seis entornos probabilísticos de v0.4.0. El séptimo entorno utiliza métricas documentales propias en [Knowledge Discovery](#knowledge-discovery).
 
 **24.000.000 decisiones** · 6 entornos × 8 políticas × 100 semillas × 5.000 pasos.
 
@@ -447,6 +533,15 @@ Con agotamiento, cada política modifica sus futuras oportunidades. El pseudorre
 Para una nueva política con memoria adicional, incluye ese estado en `save` y `load`. Si cambias el número de semillas, recalcula el valor crítico de Student en [benchmark.py](benchmark.py), fijado en 1,984 para 100 ejecuciones.
 
 ## Historial de versiones
+
+### v0.5.0 · Knowledge Discovery
+
+Rama `version/0.5.0` · [Resultados documentales](discovery.csv) · [Diseño y comparación](#knowledge-discovery)
+
+**¿Qué estrategias descubren más afirmaciones nuevas?** Incorporamos un corpus sintético compartido, seis perfiles de búsqueda, deduplicación, trazabilidad por documento y detección de posturas opuestas. El nuevo benchmark registra la cobertura y las consultas por fuente sin modificar las series históricas.
+
+- **Validación.** 19 pruebas del proyecto, 800 trayectorias documentales y 3.200 mediciones. La reanudación conserva evidencias y decisiones en las ocho políticas.
+- **Hallazgo.** Thompson lidera con 100 y 500 consultas. A 5.000, SWA y Thompson con descuento quedan muy próximos. La distribución de fuentes es sintética y condiciona el resultado.
 
 ### v0.4.0 · Selección de expertos y presupuestos
 
